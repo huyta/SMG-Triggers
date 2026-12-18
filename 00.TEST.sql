@@ -302,6 +302,39 @@ BEGIN TRY
     INNER JOIN @TestUsers AS t ON t.UserId = u.UserId
     WHERE t.Tag IN ('__TEST_MULTI_WORD__', '__TEST_STAFF_USER__');
 
+    -- First-login change password + change phone (dbo.sp_ChangeUserPasswordWithOtherDetails):
+    --   Patient logs in as 97776655gt / Lsi@2525, sets a new password AND a new phone 91234567.
+    --   Trigger renames UserName to 91234567gt; the SP must still return 1 row with the NEW UserName.
+    --   (Before the fix the SP's result set was empty because it filtered on the old UserName.)
+    EXEC dbo.sp_ChangeUserPasswordWithOtherDetails
+        @UserName         = '97776655gt',
+        @Email            = N'test.patient@example.com',
+        @Phone            = N'91234567',
+        @Password         = 'Lsi@2525',
+        @NewPassword      = 'NewPw@2026',
+        @PhoneCountryCode = '+65',
+        @PhoneCountryFlag = 'sg';
+
+    SELECT
+        'sp_ChangeUserPasswordWithOtherDetails (phone changed)' AS Scenario,
+        u.UserId,
+        u.Phone,
+        u.UserName AS ActualUserName,
+        '91234567gt' AS ExpectedUserName,
+        CASE
+            WHEN u.UserName COLLATE Latin1_General_BIN2 = '91234567gt' COLLATE Latin1_General_BIN2
+                THEN 'PASS'
+            ELSE 'FAIL'
+        END AS UserNameCheck,
+        CASE
+            WHEN u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('NewPw@2026') COLLATE Latin1_General_BIN2
+                THEN 'PASS (New password saved)'
+            ELSE 'FAIL'
+        END AS PasswordCheck
+    FROM dbo.tblUsers AS u
+    INNER JOIN @TestUsers AS t ON t.UserId = u.UserId
+    WHERE t.Tag = '__TEST_MULTI_WORD__';
+
     ROLLBACK TRANSACTION;
     PRINT 'Smoke test completed and rolled back cleanly.';
 END TRY
