@@ -1,10 +1,10 @@
-# SMG Username Migration – Deployment Runbook
+# SMG Patient Credentials Migration – Deployment Runbook
 
 **System:** SMG  
 **Database:** SQL Server – SMG  
-**Change:** Standardize patient usernames using Phone + Date of Birth Year  
+**Change:** Standardize Patient Account (`UserRoleId = 2`) usernames (`<Contact><Initials>`) and passwords (`Lsi@<dd><dd>`) across ORM, ORU (Mirth), and `tblUsers` trigger  
 **Estimated Deployment Time:** 2 hours  
-**Deployment Type:** Database trigger and stored procedure update
+**Deployment Type:** Database trigger, stored procedure, and Mirth Connect caller update
 
 ---
 
@@ -13,22 +13,33 @@
 | Phase | Activity | Owner | Duration |
 | --- | --- | --- | --- |
 | 1 | Database backup and verification | DevOps | 30 min |
-| 2 | Deploy trigger and stored procedures | Backend Engineering | 30 min |
+| 2 | Deploy trigger, stored procedures, and Mirth script | Backend Engineering | 30 min |
 | 3 | Integration and user verification | SMG / End Users | 1 hour |
 
-### Username Format
+### Patient Credential Format (`UserRoleId = 2` only)
 
-Expected username:
+- **Username:** `<Patient Contact Number (digits only)><First 2 initials of Name as per NRIC in lowercase>`
+  - **2 or more words:** First letter of word 1 + first letter of word 2 (lowercase).
+  - **1 word only:** First 2 characters of the word (lowercase).
+- **Password:** `Lsi@<Day of DOB in dd format><Day of DOB in dd format>` (encrypted via `dbo.fun_Password_EncriptionDecryption`).
 
-`Phone Number (digits only) + Birth Year (YYYY)`
+#### Example 1 (Multi-word Name)
+- **Name:** `Ice Milk Tea`
+- **Contact:** `98882233`
+- **DOB:** `01-02-1980` (`dd-MM-yyyy`, Day = `01`)
+- **Username:** `98882233im`
+- **Password:** `Lsi@0101`
 
-Example:
+#### Example 2 (Single-word Name)
+- **Name:** `Madonna`
+- **Contact:** `98882233`
+- **DOB:** `15-08-1990` (`dd-MM-yyyy`, Day = `15`)
+- **Username:** `98882233ma`
+- **Password:** `Lsi@1515`
 
-- Phone: `0123456789`
-- DOB: `1985-05-10`
-- Username: `01234567891985`
+The trigger applies **only** to patient accounts (`UserRoleId = 2`). It generates `UserName` on `INSERT` and whenever `Phone`, `FullName`, or `UserRoleId` is updated. It does **not** modify `Password`; initial `Lsi@<dd><dd>` passwords are set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`.
 
-The trigger generates usernames automatically when users are inserted or when Phone or DateOfBirth is included in an UPDATE statement.
+---
 
 ## 2. Phase 1 – Database Backup
 
@@ -47,7 +58,7 @@ Expected result: `SMG`
 
 ```sql
 BACKUP DATABASE [SMG]
-TO DISK = 'D:\SQLBackup\SMG_Before_Username_Migration.bak'
+TO DISK = 'D:\SQLBackup\SMG_Before_Patient_Credentials_Migration.bak'
 WITH INIT, COMPRESSION, STATS = 10;
 ```
 
@@ -57,7 +68,7 @@ Adjust the backup path according to the production server configuration.
 
 ```sql
 RESTORE VERIFYONLY
-FROM DISK = 'D:\SQLBackup\SMG_Before_Username_Migration.bak';
+FROM DISK = 'D:\SQLBackup\SMG_Before_Patient_Credentials_Migration.bak';
 ```
 
 ### Step 1.4 – Record backup information
@@ -69,12 +80,14 @@ FROM DISK = 'D:\SQLBackup\SMG_Before_Username_Migration.bak';
 
 **Checkpoint:** Do not proceed until the backup has completed and verification succeeds.
 
+---
+
 ## 3. Phase 2 – Database and Application Changes
 
 **Owner:** Backend Engineering  
 **Duration:** 30 minutes
 
-### Step 2.1 – Check existing trigger
+### Step 2.1 – Check existing triggers on `dbo.tblUsers`
 
 ```sql
 SELECT
@@ -84,13 +97,9 @@ FROM sys.triggers
 WHERE parent_id = OBJECT_ID('dbo.tblUsers');
 ```
 
-Confirm whether the username trigger already exists.
+### Step 2.2 – Deploy patient credentials trigger (`00.2.TRIGGER.sql`)
 
-### Step 2.2 – Deploy username trigger
-
-Deploy:
-
-`dbo.trg_tblUsers_AutoGenerateUserName`
+Deploy: `dbo.trg_tblUsers_AutoGenerateUserName`
 
 Verify:
 
@@ -104,11 +113,9 @@ WHERE name = 'trg_tblUsers_AutoGenerateUserName';
 
 Expected: Trigger exists and `is_disabled = 0`.
 
-### Step 2.3 – Deploy ORM stored procedure
+### Step 2.3 – Deploy ORM stored procedure (`00.1.ALTER_SP_Import_Data_From_ORM.sql`)
 
-Deploy the updated:
-
-`SP_Import_Data_From_ORM`
+Deploy the updated `dbo.SP_Import_Data_From_ORM`.
 
 Verify:
 
@@ -120,15 +127,13 @@ SELECT OBJECT_DEFINITION(
 
 Confirm:
 
-- User lookup uses NRIC + DateOfBirth.
-- Existing business logic is preserved.
-- No dependency on the previous username format remains in the user lookup.
+- User lookup uses `NRIC + DateOfBirth`.
+- Password uses `'Lsi@' + @DobDay + @DobDay` with `dbo.fun_Password_EncriptionDecryption`.
+- Empty `@Phone` on `UPDATE` preserves existing `Phone`.
 
-### Step 2.4 – Deploy Mirth stored procedure
+### Step 2.4 – Deploy Mirth stored procedure (`00.3.ALTER_SP_Import_Data_From_Mirth.sql`) & Mirth JS (`SMG_DB.js`)
 
-Deploy the updated:
-
-`SP_Import_Data_From_Mirth`
+Deploy the updated `dbo.SP_Import_Data_From_Mirth` and update the Mirth Connect Database Writer step with `SMG_DB.js` (11 parameters including `Phone`). Also confirm the Mirth Connect HL7 Transformer maps `PID.13` into `channelMap.put('Phone', ...)` so `$('Phone')` is populated.
 
 Verify:
 
@@ -140,10 +145,23 @@ SELECT OBJECT_DEFINITION(
 
 Confirm:
 
-- Existing users are found using NRIC + DateOfBirth.
-- Existing users execute the no-op Phone/DOB update to invoke the trigger.
-- New users are retrieved using NRIC + DateOfBirth.
+- `@Phone` (11th parameter) is accepted and passed by Mirth Connect.
+- Existing users are found using `NRIC + DateOfBirth`.
+- Password on `INSERT` uses `'Lsi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption`.
+- Existing users preserve `Phone` if incoming `@Phone` is blank, and invoke the trigger to recalculate `UserName` (`<PhoneDigits><Initials>`).
 - Existing patient report insert/update logic is preserved.
+
+### Step 2.4b – Deploy password reset stored procedure (`00.4.ALTER_sp_ResetUserPassword.sql`)
+
+Deploy the updated `dbo.sp_ResetUserPassword` so Patient Accounts (`UserRoleId = 2`) reset to `Lsi@<dd><dd>` while non-patient roles keep `yyyyMMdd`.
+
+Verify:
+
+```sql
+SELECT OBJECT_DEFINITION(
+    OBJECT_ID('dbo.sp_ResetUserPassword')
+);
+```
 
 ### Step 2.5 – Verify database objects
 
@@ -157,35 +175,39 @@ WHERE name IN
 (
     'trg_tblUsers_AutoGenerateUserName',
     'SP_Import_Data_From_ORM',
-    'SP_Import_Data_From_Mirth'
+    'SP_Import_Data_From_Mirth',
+    'sp_ResetUserPassword'
 );
 ```
 
 **Checkpoint:** All objects must exist and the trigger must be enabled.
 
+---
+
 ## 4. Phase 3 – Technical Testing
 
 **Owner:** Backend Engineering
 
-### Test 3.1 – New user username generation
+### Test 3.1 – Rolled-back trigger smoke test (`00.TEST.sql`)
 
-Insert a test user through the approved test workflow.
+Run section 3 of `00.TEST.sql` to verify inside a rolled-back transaction:
 
-Expected:
+- `Ice Milk Tea` / `98882233` → `UserName = 98882233im`, `Password` untouched by trigger.
+- `Madonna` / `98882233` → `UserName = 98882233ma`, `Password` untouched by trigger.
+- Non-patient account (`UserRoleId = 1`) → `UserName` and `Password` untouched.
+- `Phone` + `FullName` + `DateOfBirth` update → `UserName` updates while `Password` remains untouched by trigger.
+- End-to-end `SP_Import_Data_From_ORM` insert (`Ice Milk Tea`, `98882233`, `1980-02-01`) → `UserName = 98882233im` (from trigger) and `Password = dbo.fun_Password_EncriptionDecryption('Lsi@0101')` (from SP).
 
-- User is created successfully.
-- Username is generated using Phone + DOB Year.
-- UserId is retrieved correctly.
+### Test 3.2 – Existing patient username correction
 
-### Test 3.2 – Existing user username correction
-
-Select a test user whose username does not match the expected format.
+Select a test patient (`UserRoleId = 2`) whose username does not yet match `<Contact><Initials>`:
 
 ```sql
 UPDATE dbo.tblUsers
 SET Phone = Phone,
-    DateOfBirth = DateOfBirth
-WHERE UserId = <TEST_USER_ID>;
+    FullName = FullName
+WHERE UserId = <TEST_PATIENT_USER_ID>
+  AND UserRoleId = 2;
 ```
 
 Verify:
@@ -193,36 +215,37 @@ Verify:
 ```sql
 SELECT
     UserId,
-    UserName,
+    UserRoleId,
+    FullName,
     Phone,
-    DateOfBirth
+    DateOfBirth,
+    UserName
 FROM dbo.tblUsers
-WHERE UserId = <TEST_USER_ID>;
+WHERE UserId = <TEST_PATIENT_USER_ID>;
 ```
 
-Expected: Username is corrected by the trigger, provided the phone contains digits.
+Expected: `UserName` is updated to `<PhoneDigits><Initials>`, provided `Phone` has digits and `FullName` has letters.
 
-### Test 3.3 – Phone update
+### Test 3.3 – Phone or Name update
 
-Update the test user's phone number.
+Update a test patient's `Phone` or `FullName`.
 
-Expected: Username is regenerated using the updated phone and existing DOB.
+Expected: `UserName` is regenerated using the updated phone digits and lowercase name initials; existing `Password` is preserved.
 
 ### Test 3.4 – DOB update
 
-Update the test user's DateOfBirth.
+Update a test patient's `DateOfBirth` to a different day of month.
 
-Expected: Username is regenerated using the existing phone and updated birth year.
+Expected: `Password` and `UserName` remain untouched by the trigger (the trigger does not modify `Password`).
 
-### Test 3.5 – Mirth integration
+### Test 3.5 – Mirth (ORU) integration
 
 Send a test patient import through Mirth.
 
 Verify:
 
-- Existing user is identified correctly.
-- Username is recalculated if necessary.
-- New user is created correctly when no match exists.
+- New patient gets `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
+- Existing user is matched by `NRIC + DOB` and username is recalculated if necessary; their existing password is never changed.
 - Patient report is inserted or updated correctly.
 
 ### Test 3.6 – ORM integration
@@ -231,51 +254,42 @@ Create or update a test patient through ORM.
 
 Verify:
 
-- User lookup works using NRIC + DOB.
-- Username generation works.
-- Existing patient information is preserved according to the original business logic.
+- User lookup works using `NRIC + DOB`.
+- New patient gets `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
+
+---
 
 ## 5. Phase 4 – End-User Verification
 
 **Owner:** SMG / End Users  
 **Duration:** 1 hour
 
-Ask the end users to verify the following:
-
 | No. | Verification | Expected Result |
 | --- | --- | --- |
-| 1 | Register a new patient through ORM | Username generated correctly |
-| 2 | Import a patient through Mirth | User identified correctly |
-| 3 | Import an existing patient | Username corrected if necessary |
+| 1 | Register a new patient (`Ice Milk Tea` style multi-word & single-word) through ORM | Username `<Contact><Initials>` & password `Lsi@<dd><dd>` generated |
+| 2 | Import a patient through Mirth (ORU) | Patient identified/created and report linked |
+| 3 | Import an existing patient | Username corrected to `<Contact><Initials>` if necessary |
 | 4 | Open patient details in Web UI | Patient information displayed correctly |
 | 5 | Access patient reports | Reports available correctly |
-| 6 | Login using the generated username | Login works successfully |
-
-Collect feedback and record any issues.
+| 6 | Login as patient using `<Contact><Initials>` and `Lsi@<dd><dd>` | Login works successfully |
+| 7 | Edit a non-patient staff/doctor account | Staff username and password remain unaffected |
 
 **Checkpoint:** Obtain confirmation from the SMG team before closing the deployment.
+
+---
 
 ## 6. Monitoring After Deployment
 
 **Owner:** Backend / DevOps
 
-Monitor:
-
-- ORM import failures.
-- Mirth import failures.
-- SQL Server errors.
-- Duplicate patient records.
-- Username generation issues.
-- User login failures.
-- Patient report insertion/update failures.
-
-### Check for duplicate usernames
+### Check for duplicate patient usernames
 
 ```sql
 SELECT
     UserName,
     COUNT(*) AS Total
 FROM dbo.tblUsers
+WHERE UserRoleId = 2
 GROUP BY UserName
 HAVING COUNT(*) > 1;
 ```
@@ -294,72 +308,47 @@ GROUP BY
 HAVING COUNT(*) > 1;
 ```
 
-Review any duplicates before deciding whether corrective action is needed.
+---
 
 ## 7. Rollback Procedure
 
 **Owner:** Backend Engineering / DevOps
 
-If the deployment causes critical issues:
+1. **Stop incoming imports:** Temporarily pause ORM and Mirth imports.
+2. **Disable the trigger:**
+   ```sql
+   DISABLE TRIGGER dbo.trg_tblUsers_AutoGenerateUserName
+   ON dbo.tblUsers;
+   ```
+3. **Restore previous Mirth caller & stored procedures:** Restore `ORU/OLD/SMG_DB.js` (10 parameters) **first**, then `00.BK.[dbo].[SP_Import_Data_From_Mirth].sql`, `00.BK.[dbo].[SP_Import_Data_From_ORM].sql`, and `00.BK.[dbo].[sp_ResetUserPassword] .sql`.
+   > **Warning:** `00.BK.[dbo].[SP_Import_Data_From_ORM].sql` starts with `CREATE PROCEDURE` (change it to `ALTER PROCEDURE`) and ends with a stray `EXEC [dbo].[sp_PasswordEncriptionDecryption] ...` line (delete it before running). Using the definitions saved before deployment is preferred.
+4. **Assess affected user records:** Recover specific `UserId` rows from the pre-deployment `tblUsers` backup snapshot if required.
+5. **Verify original workflows & resume imports.**
 
-### Step 7.1 – Stop incoming imports
-
-Temporarily pause ORM and Mirth imports to prevent additional inconsistent records.
-
-### Step 7.2 – Disable the trigger
-
-```sql
-DISABLE TRIGGER dbo.trg_tblUsers_AutoGenerateUserName
-ON dbo.tblUsers;
-```
-
-### Step 7.3 – Restore previous stored procedures
-
-Restore the previous versions of:
-
-- `SP_Import_Data_From_ORM`
-- `SP_Import_Data_From_Mirth`
-
-### Step 7.4 – Assess affected user records
-
-Identify records with incorrect usernames and determine whether they need correction.
-
-### Step 7.5 – Database restoration
-
-Only restore the full database backup if necessary and after assessing all data changes since backup time.
-
-### Step 7.6 – Verify original workflows
-
-Test ORM, Mirth, patient reports, and user login.
-
-### Step 7.7 – Resume imports
-
-Resume integrations after approval from the technical team.
+---
 
 ## 8. Deployment Sign-off
 
 | Responsibility | Owner | Status |
 | --- | --- | --- |
 | Database backup verified | DevOps | Pending |
-| Trigger deployed | Backend | Pending |
-| ORM procedure deployed | Backend | Pending |
-| Mirth procedure deployed | Backend | Pending |
-| Technical tests passed | Backend | Pending |
-| ORM verification completed | SMG Team | Pending |
-| Mirth verification completed | SMG Team | Pending |
-| Web UI verification completed | SMG Team | Pending |
+| Trigger deployed (`00.2.TRIGGER.sql`) | Backend | Pending |
+| ORM procedure deployed (`00.1.ALTER_SP_Import_Data_From_ORM.sql`) | Backend | Pending |
+| Mirth procedure & JS deployed (`00.3` + `SMG_DB.js`) | Backend | Pending |
+| Password reset procedure deployed (`00.4.ALTER_sp_ResetUserPassword.sql`) | Backend | Pending |
+| Technical tests passed (`00.TEST.sql`) | Backend | Pending |
+| ORM & Mirth verification completed | SMG Team | Pending |
+| Web UI & patient login verification completed | SMG Team | Pending |
 | Deployment approved | Project / Product Owner | Pending |
 
 ---
 
 ## 9. Important Deployment Notes
 
-1. The trigger extracts numeric characters from the first 20 phone-number positions. Confirm this is sufficient for production phone formats.
-2. The current trigger does not remove country codes; it only extracts digits.
-3. If Phone is NULL or contains no digits, the trigger leaves the existing username unchanged.
-4. Check for duplicate NRIC + DOB records before deployment because the stored procedures use `TOP 1`.
-5. The trigger recalculates the username when Phone or DateOfBirth is included in an UPDATE statement, even if the value remains unchanged.
-6. Do not run a bulk username update during deployment unless separately approved and tested.
-7. The 30-minute engineering window assumes the updated SQL scripts have already been reviewed and tested in a non-production environment.
-
-**Deployment completion:** The change is complete when the database objects are deployed, ORM and Mirth integrations pass testing, and the SMG team confirms successful verification through the Web UI.
+1. Credential generation is scoped strictly to **Patient Accounts (`UserRoleId = 2`)**.
+2. The trigger extracts numeric characters (`0`–`9`) from up to 50 positions of `Phone` without stripping country codes.
+3. Name initials take lowercase `LEFT(word1, 1) + LEFT(word2, 1)` when `FullName` has 2+ words, or `LEFT(word1, 2)` when `FullName` has 1 word.
+4. If `Phone` has no digits or `FullName` has no letters, `UserName` is left unchanged.
+5. Initial `Password` (`Lsi@<dd><dd>`) is encrypted via `dbo.fun_Password_EncriptionDecryption` and set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`. The trigger never modifies `Password`.
+6. Check for duplicate `NRIC + DOB` records before deployment because the stored procedures retain `SELECT TOP 1`.
+7. Do not run an unapproved bulk backfill on existing rows during the deployment window unless separately requested.

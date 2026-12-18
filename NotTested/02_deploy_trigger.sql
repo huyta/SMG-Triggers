@@ -34,8 +34,9 @@ ELSE
 BEGIN
     IF COL_LENGTH(N'dbo.tblUsers', N'UserId')      IS NULL SET @err += N'Column UserId missing. ';
     IF COL_LENGTH(N'dbo.tblUsers', N'UserName')    IS NULL SET @err += N'Column UserName missing. ';
+    IF COL_LENGTH(N'dbo.tblUsers', N'FullName')    IS NULL SET @err += N'Column FullName missing. ';
     IF COL_LENGTH(N'dbo.tblUsers', N'Phone')       IS NULL SET @err += N'Column Phone missing. ';
-    IF COL_LENGTH(N'dbo.tblUsers', N'DateOfBirth') IS NULL SET @err += N'Column DateOfBirth missing. ';
+    IF COL_LENGTH(N'dbo.tblUsers', N'UserRoleId')  IS NULL SET @err += N'Column UserRoleId missing. ';
 
     /* UserId must be a single-column PK/UNIQUE key (trigger joins on it) */
     IF NOT EXISTS (
@@ -59,7 +60,7 @@ BEGIN
                  AND m.definition LIKE N'%UserName%')
         PRINT N'WARNING: another trigger on dbo.tblUsers references UserName. Review for conflicts.';
     IF COLUMNPROPERTY(@t, N'DateOfBirth', 'AllowsNull') = 0
-        PRINT N'INFO: DateOfBirth is NOT NULL. The phone-only rule is implemented but cannot occur until the column allows NULL. Column is NOT altered.';
+        PRINT N'INFO: DateOfBirth is NOT NULL. Column is NOT altered.';
 END;
 
 IF @err <> N''
@@ -92,27 +93,10 @@ ON dbo.tblUsers
 AFTER INSERT, UPDATE
 AS
 /* ---------------------------------------------------------------------
-   Generates UserName = digits(Phone) [+ YEAR(DateOfBirth)].
-
-   Rules
-     1. Phone has digits, DOB present -> digits + 4-digit birth year
-     2. Phone has digits, DOB NULL    -> digits only
-     3. Phone NULL / empty / spaces / no digits -> UserName untouched
-   Fires for
-     - every inserted row
-     - updated rows whose Phone or DateOfBirth value actually changed
-       (a SET Phone = <same value> from an ORM does NOT regenerate)
-   Safety
-     - Recursion guard: TRIGGER_NESTLEVEL(@@PROCID) > 1 -> exit, so the
-       internal UPDATE never re-runs this logic, whatever the
-       RECURSIVE_TRIGGERS / nested triggers settings are.
-     - The internal UPDATE sets ONLY UserName, and only where the value
-       differs.
-     - Set-based; no cursors, no loops.
-     - Raises error 51001 if the generated value does not fit UserName.
-     - Raises error 51002 on a duplicate generated username when
-       @BlockDuplicateUserName = 1 (see README.md before changing it).
-   Errors roll back the whole triggering statement.
+   Generates Patient Account (UserRoleId = 2) UserName only:
+     UserName = digits(Phone) + lowercase 2-char initials(FullName)
+                (first 2 chars if FullName has 1 word)
+   Note: Password is NOT modified by this trigger.
    --------------------------------------------------------------------- */
 BEGIN
     SET NOCOUNT ON;
@@ -125,13 +109,13 @@ BEGIN
     IF TRIGGER_NESTLEVEL(@@PROCID) > 1
         RETURN;
 
-    /* 2. UPDATE that does not touch Phone or DateOfBirth at all */
+    /* 2. UPDATE that does not touch Phone, FullName, or UserRoleId */
     IF EXISTS (SELECT 1 FROM deleted)
-       AND NOT (UPDATE(Phone) OR UPDATE(DateOfBirth))
+       AND NOT (UPDATE(Phone) OR UPDATE(FullName) OR UPDATE(UserRoleId))
         RETURN;
 
     /* 3. Configuration */
-    DECLARE @BlockDuplicateUserName bit = 1;   -- 1 = refuse duplicates (recommended); 0 = allow
+    DECLARE @BlockDuplicateUserName bit = 0;   -- 0 = match production schema (no unique index on UserName); 1 = block duplicates
     DECLARE @MaxLen int;
 
     SELECT @MaxLen = CASE WHEN c.max_length = -1 THEN 2147483647
@@ -141,42 +125,77 @@ BEGIN
     WHERE c.object_id = OBJECT_ID(N'dbo.tblUsers')
       AND c.name = N'UserName';
 
-    /* 4. Compute new usernames for the rows that need one */
+    /* 4. Compute new UserName for Patient Account rows (UserRoleId = 2) */
     ;WITH E1(n) AS (SELECT 1 FROM (VALUES (1),(1),(1),(1),(1),(1),(1),(1),(1),(1)) AS v(n)),
     Tally(n) AS (
         SELECT TOP (4000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL))
         FROM E1 AS a CROSS JOIN E1 AS b CROSS JOIN E1 AS c CROSS JOIN E1 AS d
     ),
     Candidates AS (
-        SELECT i.UserId, i.Phone, i.DateOfBirth
+        SELECT
+            i.UserId,
+            i.FullName,
+            i.Phone
         FROM inserted AS i
         LEFT JOIN deleted AS d
                ON d.UserId = i.UserId
-        WHERE d.UserId IS NULL                                    -- INSERT
-           OR EXISTS (SELECT i.Phone, i.DateOfBirth               -- UPDATE with a real,
-                      EXCEPT                                      -- NULL-safe change
-                      SELECT d.Phone, d.DateOfBirth)
+        WHERE i.UserRoleId = 2
+          AND (
+                d.UserId IS NULL
+                OR EXISTS (SELECT i.Phone, i.FullName, i.UserRoleId
+                           EXCEPT
+                           SELECT d.Phone, d.FullName, d.UserRoleId)
+              )
     ),
     Sanitized AS (
         SELECT  c.UserId,
-                c.DateOfBirth,
-                Digits = (SELECT SUBSTRING(c.Phone, t.n, 1)       -- keep 0-9 only,
-                          FROM Tally AS t                         -- original order,
-                          WHERE t.n <= LEN(c.Phone)               -- leading zeros kept
+                Digits = (SELECT SUBSTRING(c.Phone, t.n, 1)
+                          FROM Tally AS t
+                          WHERE t.n <= LEN(c.Phone)
                             AND UNICODE(SUBSTRING(c.Phone, t.n, 1)) BETWEEN 48 AND 57
                           ORDER BY t.n
-                          FOR XML PATH(''))
+                          FOR XML PATH('')),
+                CleanedName = CONVERT(varchar(250), (
+                                SELECT CASE
+                                         WHEN UNICODE(SUBSTRING(c.FullName, t.n, 1)) BETWEEN 65 AND 90
+                                           OR UNICODE(SUBSTRING(c.FullName, t.n, 1)) BETWEEN 97 AND 122
+                                             THEN LOWER(SUBSTRING(c.FullName, t.n, 1))
+                                         WHEN SUBSTRING(c.FullName, t.n, 1) IN (' ', ',', '^', '/', '@', CHAR(9), CHAR(10), CHAR(13))
+                                             THEN '_'
+                                         ELSE ''
+                                       END AS [text()]
+                                FROM Tally AS t
+                                WHERE t.n <= LEN(c.FullName)
+                                ORDER BY t.n
+                                FOR XML PATH('')))
         FROM Candidates AS c
+    ),
+    Normalized AS (
+        SELECT  s.*,
+                NormalizedName = LTRIM(RTRIM(
+                    REPLACE(
+                        REPLACE(
+                            REPLACE(
+                                REPLACE(ISNULL(s.CleanedName, ''), '_', ' '),
+                            ' ', ' !'),
+                        '! ', ''),
+                    '!', '')
+                ))
+        FROM Sanitized AS s
     )
-    SELECT  s.UserId,
-            NewUserName = CAST(s.Digits
-                               + CASE WHEN s.DateOfBirth IS NULL THEN N''
-                                      ELSE RIGHT('0000' + CAST(YEAR(s.DateOfBirth) AS varchar(4)), 4)
-                                 END AS nvarchar(4000))
+    SELECT  n.UserId,
+            NewUserName = CASE
+                WHEN CHARINDEX(' ', n.NormalizedName) > 0
+                    THEN CAST(n.Digits
+                              + LEFT(n.NormalizedName, 1)
+                              + SUBSTRING(n.NormalizedName, CHARINDEX(' ', n.NormalizedName) + 1, 1) AS nvarchar(4000))
+                ELSE CAST(n.Digits + LEFT(n.NormalizedName, 2) AS nvarchar(4000))
+            END
     INTO #trgUserNameGen
-    FROM Sanitized AS s
-    WHERE s.Digits IS NOT NULL
-      AND s.Digits <> N'';                                        -- Rule 3: never empty, never year-only
+    FROM Normalized AS n
+    WHERE n.Digits IS NOT NULL
+      AND n.Digits <> N''
+      AND n.NormalizedName <> '';
 
     IF NOT EXISTS (SELECT 1 FROM #trgUserNameGen)
         RETURN;
@@ -194,26 +213,26 @@ BEGIN
         IF EXISTS (SELECT 1
                    FROM #trgUserNameGen
                    GROUP BY NewUserName
-                   HAVING COUNT(*) > 1)                           -- duplicates inside this statement
+                   HAVING COUNT(*) > 1)
            OR EXISTS (SELECT 1
                       FROM #trgUserNameGen AS g
                       JOIN dbo.tblUsers AS u
                         ON u.UserName = g.NewUserName COLLATE DATABASE_DEFAULT
                        AND u.UserId  <> g.UserId
                       WHERE NOT EXISTS (SELECT 1 FROM #trgUserNameGen AS g2
-                                        WHERE g2.UserId = u.UserId)) -- held by another user
+                                        WHERE g2.UserId = u.UserId))
         BEGIN
-            ;THROW 51002, N'trg_tblUsers_GenerateUserName: generated UserName (Phone digits + birth year) already belongs to another user. Statement rolled back.', 1;
+            ;THROW 51002, N'trg_tblUsers_GenerateUserName: generated UserName (Phone digits + name initials) already belongs to another user. Statement rolled back.', 1;
         END;
     END;
 
-    /* 7. Apply - only UserName, only when different */
+    /* 7. Apply - only when different (binary case-sensitive check) */
     UPDATE u
        SET u.UserName = g.NewUserName
     FROM dbo.tblUsers AS u
     JOIN #trgUserNameGen AS g
       ON g.UserId = u.UserId
-    WHERE u.UserName <> g.NewUserName COLLATE DATABASE_DEFAULT;
+    WHERE ISNULL(u.UserName, N'') COLLATE Latin1_General_BIN2 <> g.NewUserName COLLATE Latin1_General_BIN2;
 END;
 GO
 

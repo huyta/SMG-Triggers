@@ -67,8 +67,8 @@ FROM (VALUES
       CASE WHEN @t IS NULL THEN 'NO - STOP' ELSE 'YES' END),
   (2, 'DateOfBirth allows NULL',
       CASE COLUMNPROPERTY(@t, 'DateOfBirth', 'AllowsNull')
-           WHEN 1 THEN 'YES - phone-only rule (Rule 2) can occur and will be tested'
-           WHEN 0 THEN 'NO - Rule 2 is implemented but cannot occur; tests 6 and 9 will be SKIPPED. Column will NOT be altered.'
+           WHEN 1 THEN 'YES - trigger does not use DateOfBirth; SPs use DateOfBirth for initial password on INSERT'
+           WHEN 0 THEN 'NO - DateOfBirth is NOT NULL (trigger does not use DateOfBirth). Column will NOT be altered.'
            ELSE 'COLUMN NOT FOUND - STOP' END),
   (3, 'Phone allows NULL',
       CASE COLUMNPROPERTY(@t, 'Phone', 'AllowsNull')
@@ -268,10 +268,11 @@ ORDER BY TABLE_SCHEMA, TABLE_NAME;
 GO
 
 /* ---------------------------------------------------------------------
-   11. DATA PREVIEW (read only): what the rule WOULD produce for the
-       existing rows. The trigger does NOT backfill existing rows; a row
-       only changes the next time its Phone or DateOfBirth changes.
-       Uses exactly the same sanitization logic as the trigger.
+   11. DATA PREVIEW (read only): what the Patient Account trigger rule
+       (UserRoleId = 2) WOULD produce for existing rows' UserName:
+         UserName = <SanitizedPhoneDigits><2-char lowercase name initials>
+       The trigger does NOT modify Password and does NOT backfill existing
+       rows; a row only changes the next time Phone or FullName is updated.
    --------------------------------------------------------------------- */
 IF OBJECT_ID(N'tempdb..#Preview') IS NOT NULL DROP TABLE #Preview;
 
@@ -281,22 +282,66 @@ Tally(n) AS (
     FROM E1 AS a CROSS JOIN E1 AS b CROSS JOIN E1 AS c CROSS JOIN E1 AS d
 ),
 P AS (
-    SELECT  u.UserId, u.UserName, u.Phone, u.DateOfBirth,
+    SELECT  u.UserId, u.UserRoleId, u.UserName, u.FullName, u.Phone, u.DateOfBirth,
             Digits = (SELECT SUBSTRING(u.Phone, t.n, 1)
                       FROM Tally AS t
                       WHERE t.n <= LEN(u.Phone)
                         AND UNICODE(SUBSTRING(u.Phone, t.n, 1)) BETWEEN 48 AND 57
                       ORDER BY t.n
-                      FOR XML PATH(''))
+                      FOR XML PATH('')),
+            CleanedName = CONVERT(varchar(250), (
+                            SELECT CASE
+                                     WHEN UNICODE(SUBSTRING(u.FullName, t.n, 1)) BETWEEN 65 AND 90
+                                       OR UNICODE(SUBSTRING(u.FullName, t.n, 1)) BETWEEN 97 AND 122
+                                         THEN LOWER(SUBSTRING(u.FullName, t.n, 1))
+                                     WHEN SUBSTRING(u.FullName, t.n, 1) IN (' ', ',', '^', '/', '@', CHAR(9), CHAR(10), CHAR(13))
+                                         THEN '_'
+                                     ELSE ''
+                                   END AS [text()]
+                            FROM Tally AS t
+                            WHERE t.n <= LEN(u.FullName)
+                            ORDER BY t.n
+                            FOR XML PATH('')))
     FROM dbo.tblUsers AS u
+    WHERE u.UserRoleId = 2
+),
+N AS (
+    SELECT  P.*,
+            NormalizedName = LTRIM(RTRIM(
+                REPLACE(
+                    REPLACE(
+                        REPLACE(
+                            REPLACE(ISNULL(P.CleanedName, ''), '_', ' '),
+                        ' ', ' !'),
+                    '! ', ''),
+                '!', '')
+            ))
+    FROM P
 )
-SELECT  P.UserId, P.UserName, P.Phone, P.DateOfBirth, P.Digits,
-        Predicted = CASE WHEN P.Digits IS NULL OR P.Digits = N'' THEN NULL
-                         ELSE P.Digits + CASE WHEN P.DateOfBirth IS NULL THEN N''
-                                              ELSE RIGHT('0000' + CAST(YEAR(P.DateOfBirth) AS varchar(4)), 4) END
-                    END
+SELECT  N.UserId, N.UserName, N.FullName, N.Phone, N.DateOfBirth, N.Digits,
+        NameInitials = CASE
+                         WHEN N.NormalizedName = '' THEN ''
+                         WHEN CHARINDEX(' ', N.NormalizedName) > 0
+                             THEN LEFT(N.NormalizedName, 1)
+                                  + SUBSTRING(N.NormalizedName, CHARINDEX(' ', N.NormalizedName) + 1, 1)
+                         ELSE LEFT(N.NormalizedName, 2)
+                       END,
+        Predicted = CASE
+                      WHEN N.Digits IS NULL OR N.Digits = N'' OR N.NormalizedName = '' THEN NULL
+                      WHEN CHARINDEX(' ', N.NormalizedName) > 0
+                          THEN N.Digits
+                               + LEFT(N.NormalizedName, 1)
+                               + SUBSTRING(N.NormalizedName, CHARINDEX(' ', N.NormalizedName) + 1, 1)
+                      ELSE N.Digits + LEFT(N.NormalizedName, 2)
+                    END,
+        PredictedPlainPassword = CASE
+                                   WHEN N.DateOfBirth IS NULL THEN NULL
+                                   ELSE 'Lsi@'
+                                        + RIGHT('0' + CONVERT(varchar(2), DAY(N.DateOfBirth)), 2)
+                                        + RIGHT('0' + CONVERT(varchar(2), DAY(N.DateOfBirth)), 2)
+                                 END
 INTO #Preview
-FROM P;
+FROM N;
 
 DECLARE @UserNameMaxChars int =
     (SELECT CASE WHEN c.max_length = -1 THEN 2147483647
@@ -310,11 +355,12 @@ SELECT  Check_                     = '11a. Data profile',
         TotalRows                  = COUNT(*),
         PhoneNull                  = SUM(CASE WHEN Phone IS NULL THEN 1 ELSE 0 END),
         PhoneEmptyOrSpaces         = SUM(CASE WHEN Phone IS NOT NULL AND LTRIM(RTRIM(Phone)) = N'' THEN 1 ELSE 0 END),
-        PhoneWithoutDigits         = SUM(CASE WHEN Phone IS NOT NULL AND LTRIM(RTRIM(Phone)) <> N'' AND Predicted IS NULL THEN 1 ELSE 0 END),
+        PhoneWithoutDigits         = SUM(CASE WHEN Phone IS NOT NULL AND LTRIM(RTRIM(Phone)) <> N'' AND (Digits IS NULL OR Digits = N'') THEN 1 ELSE 0 END),
+        NameWithoutLetters         = SUM(CASE WHEN NameInitials = '' THEN 1 ELSE 0 END),
         DobNull                    = SUM(CASE WHEN DateOfBirth IS NULL THEN 1 ELSE 0 END),
         WouldGenerate              = SUM(CASE WHEN Predicted IS NOT NULL THEN 1 ELSE 0 END),
-        AlreadyMatchesRule         = SUM(CASE WHEN Predicted = UserName THEN 1 ELSE 0 END),
-        WouldChangeOnNextEdit      = SUM(CASE WHEN Predicted IS NOT NULL AND Predicted <> UserName THEN 1 ELSE 0 END),
+        AlreadyMatchesRule         = SUM(CASE WHEN Predicted IS NOT NULL AND Predicted COLLATE Latin1_General_BIN2 = ISNULL(UserName, '') COLLATE Latin1_General_BIN2 THEN 1 ELSE 0 END),
+        WouldChangeOnNextEdit      = SUM(CASE WHEN Predicted IS NOT NULL AND Predicted COLLATE Latin1_General_BIN2 <> ISNULL(UserName, '') COLLATE Latin1_General_BIN2 THEN 1 ELSE 0 END),
         MaxPredictedLength         = MAX(LEN(Predicted)),
         UserNameColumnMaxChars     = @UserNameMaxChars,
         RowsTooLongForColumn       = SUM(CASE WHEN LEN(Predicted) > @UserNameMaxChars THEN 1 ELSE 0 END)
@@ -327,8 +373,8 @@ GROUP BY UserName
 HAVING COUNT(*) > 1
 ORDER BY Cnt DESC;
 
-/* 11c. Users who would share the SAME generated username
-        (same digits + same birth year) */
+/* 11c. Patients who would share the SAME generated username
+        (same phone digits + same 2-char name initials) */
 SELECT  Check_ = '11c. Predicted collisions', Predicted, Cnt = COUNT(*),
         UserIds = STUFF((SELECT N', ' + CAST(p2.UserId AS nvarchar(50))
                          FROM #Preview AS p2 WHERE p2.Predicted = p.Predicted
@@ -345,10 +391,10 @@ SELECT  Check_ = '11d. Predicted = other user''s current UserName',
 FROM #Preview AS p
 JOIN dbo.tblUsers AS u ON u.UserName = p.Predicted AND u.UserId <> p.UserId;
 
-/* 11e. Sample of rows whose username would change on their next Phone/DOB edit */
-SELECT TOP (50) Check_ = '11e. Sample would-change', UserId, UserName, Phone, DateOfBirth, Predicted
+/* 11e. Sample of rows whose username would change on their next Phone/FullName edit */
+SELECT TOP (50) Check_ = '11e. Sample would-change', UserId, UserName, FullName, Phone, DateOfBirth, Predicted, PredictedPlainPassword
 FROM #Preview
-WHERE Predicted IS NOT NULL AND Predicted <> UserName
+WHERE Predicted IS NOT NULL AND Predicted COLLATE Latin1_General_BIN2 <> UserName COLLATE Latin1_General_BIN2
 ORDER BY UserId;
 
 DROP TABLE #Preview;
