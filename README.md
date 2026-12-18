@@ -31,6 +31,7 @@
 | 2 | `00.2.TRIGGER.sql` | Creates/updates `dbo.trg_tblUsers_AutoGenerateUserName` on `dbo.tblUsers` (`UserRoleId = 2` only) to generate `<PhoneDigits><Initials>` usernames (does not modify `Password`). |
 | 3 | `00.3.ALTER_SP_Import_Data_From_Mirth.sql` | Updates `dbo.SP_Import_Data_From_Mirth` (synced with `ORU/ALTER_SP_Import_Data_From_Mirth.sql`) to accept `@Phone`, look up patients by `NRIC + DateOfBirth`, and encrypt `Lsi@<dd><dd>` passwords on insert. |
 | 4 | `00.4.ALTER_sp_ResetUserPassword.sql` | Updates `dbo.sp_ResetUserPassword` to reset Patient Accounts (`UserRoleId = 2`) to `Lsi@<dd><dd>` while preserving existing `yyyyMMdd` reset behavior for non-patient accounts. |
+| 4a | `00.5.ALTER_sp_ChangeUserPasswordWithOtherDetails.sql` | Fixes first-login "change password + change phone": the SP now reads its result by `UserId`, so it returns the row (with the trigger-regenerated `UserName`) instead of an empty result. |
 | 5 | `SMG_DB.js` / `ORU/SMG_DB.js` | Mirth Connect database writer script passing all 11 parameters (including `Phone`) to `SP_Import_Data_From_Mirth`. |
 | 6 | `00.TEST.sql` | Table backup snippet, trigger status check, and rolled-back smoke tests covering multi-word names (`Ice Milk Tea` -> `98882233im` / `Lsi@0101`), single-word names, non-patient roles, password never touched by the trigger, end-to-end ORM SP insert, and `sp_ResetUserPassword`. |
 | 7 | `SMG_Plan.md` | High-level 2-hour deployment plan across DevOps, Engineering, and End-user verification. |
