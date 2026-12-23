@@ -2,7 +2,7 @@
 
 **System:** SMG  
 **Database:** SQL Server – SMG  
-**Change:** Standardize Patient Account (`UserRoleId = 2`) usernames (`<Contact><Initials>`) and passwords (`Lsi@<dd><dd>`) across ORM, ORU (Mirth), and `tblUsers` trigger  
+**Change:** Standardize Patient Account (`UserRoleId = 2`) usernames (`<Contact><Initials>`) and passwords (`Hmi@<dd><dd>`) across ORM, ORU (Mirth), and `tblUsers` trigger  
 **Estimated Deployment Time:** 2 hours  
 **Deployment Type:** Database trigger, stored procedure, and Mirth Connect caller update
 
@@ -21,23 +21,23 @@
 - **Username:** `<Patient Contact Number (digits only)><First 2 initials of Name as per NRIC in lowercase>`
   - **2 or more words:** First letter of word 1 + first letter of word 2 (lowercase).
   - **1 word only:** First 2 characters of the word (lowercase).
-- **Password:** `Lsi@<Day of DOB in dd format><Day of DOB in dd format>` (encrypted via `dbo.fun_Password_EncriptionDecryption`).
+- **Password:** `Hmi@<Day of DOB in dd format><Day of DOB in dd format>` (encrypted via `dbo.fun_Password_EncriptionDecryption`).
 
 #### Example 1 (Multi-word Name)
 - **Name:** `Ice Milk Tea`
 - **Contact:** `98882233`
 - **DOB:** `01-02-1980` (`dd-MM-yyyy`, Day = `01`)
 - **Username:** `98882233im`
-- **Password:** `Lsi@0101`
+- **Password:** `Hmi@0101`
 
 #### Example 2 (Single-word Name)
 - **Name:** `Madonna`
 - **Contact:** `98882233`
 - **DOB:** `15-08-1990` (`dd-MM-yyyy`, Day = `15`)
 - **Username:** `98882233ma`
-- **Password:** `Lsi@1515`
+- **Password:** `Hmi@1515`
 
-The trigger applies **only** to patient accounts (`UserRoleId = 2`). It generates `UserName` on `INSERT` and whenever `Phone`, `FullName`, or `UserRoleId` is updated. It does **not** modify `Password`; initial `Lsi@<dd><dd>` passwords are set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`.
+The trigger applies **only** to patient accounts (`UserRoleId = 2`). It generates `UserName` on `INSERT` and whenever `Phone`, `FullName`, or `UserRoleId` is updated. It does **not** modify `Password`; initial `Hmi@<dd><dd>` passwords are set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`.
 
 ---
 
@@ -128,7 +128,7 @@ SELECT OBJECT_DEFINITION(
 Confirm:
 
 - User lookup uses `NRIC + DateOfBirth`.
-- Password uses `'Lsi@' + @DobDay + @DobDay` with `dbo.fun_Password_EncriptionDecryption`.
+- Password uses `'Hmi@' + @DobDay + @DobDay` with `dbo.fun_Password_EncriptionDecryption`.
 - Empty `@Phone` on `UPDATE` preserves existing `Phone`.
 
 ### Step 2.4 – Deploy Mirth stored procedure (`00.3.ALTER_SP_Import_Data_From_Mirth.sql`) & Mirth JS (`SMG_DB.js`)
@@ -147,13 +147,13 @@ Confirm:
 
 - `@Phone` (11th parameter) is accepted and passed by Mirth Connect.
 - Existing users are found using `NRIC + DateOfBirth`.
-- Password on `INSERT` uses `'Lsi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption`.
+- Password on `INSERT` uses `'Hmi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption`.
 - Existing users preserve `Phone` if incoming `@Phone` is blank, and invoke the trigger to recalculate `UserName` (`<PhoneDigits><Initials>`).
 - Existing patient report insert/update logic is preserved.
 
 ### Step 2.4b – Deploy password reset stored procedure (`00.4.ALTER_sp_ResetUserPassword.sql`)
 
-Deploy the updated `dbo.sp_ResetUserPassword` so Patient Accounts (`UserRoleId = 2`) reset to `Lsi@<dd><dd>` while non-patient roles keep `yyyyMMdd`.
+Deploy the updated `dbo.sp_ResetUserPassword` so Patient Accounts (`UserRoleId = 2`) reset to `Hmi@<dd><dd>` while non-patient roles keep `yyyyMMdd`.
 
 Verify:
 
@@ -196,7 +196,7 @@ Run section 3 of `00.TEST.sql` to verify inside a rolled-back transaction:
 - `Madonna` / `98882233` → `UserName = 98882233ma`, `Password` untouched by trigger.
 - Non-patient account (`UserRoleId = 1`) → `UserName` and `Password` untouched.
 - `Phone` + `FullName` + `DateOfBirth` update → `UserName` updates while `Password` remains untouched by trigger.
-- End-to-end `SP_Import_Data_From_ORM` insert (`Ice Milk Tea`, `98882233`, `1980-02-01`) → `UserName = 98882233im` (from trigger) and `Password = dbo.fun_Password_EncriptionDecryption('Lsi@0101')` (from SP).
+- End-to-end `SP_Import_Data_From_ORM` insert (`Ice Milk Tea`, `98882233`, `1980-02-01`) → `UserName = 98882233im` (from trigger) and `Password = dbo.fun_Password_EncriptionDecryption('Hmi@0101')` (from SP).
 
 ### Test 3.2 – Existing patient username correction
 
@@ -244,7 +244,7 @@ Send a test patient import through Mirth.
 
 Verify:
 
-- New patient gets `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
+- New patient gets `<Contact><Initials>` username and `Hmi@<dd><dd>` password.
 - Existing user is matched by `NRIC + DOB` and username is recalculated if necessary; their existing password is never changed.
 - Patient report is inserted or updated correctly.
 
@@ -255,7 +255,7 @@ Create or update a test patient through ORM.
 Verify:
 
 - User lookup works using `NRIC + DOB`.
-- New patient gets `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
+- New patient gets `<Contact><Initials>` username and `Hmi@<dd><dd>` password.
 
 ---
 
@@ -266,12 +266,12 @@ Verify:
 
 | No. | Verification | Expected Result |
 | --- | --- | --- |
-| 1 | Register a new patient (`Ice Milk Tea` style multi-word & single-word) through ORM | Username `<Contact><Initials>` & password `Lsi@<dd><dd>` generated |
+| 1 | Register a new patient (`Ice Milk Tea` style multi-word & single-word) through ORM | Username `<Contact><Initials>` & password `Hmi@<dd><dd>` generated |
 | 2 | Import a patient through Mirth (ORU) | Patient identified/created and report linked |
 | 3 | Import an existing patient | Username corrected to `<Contact><Initials>` if necessary |
 | 4 | Open patient details in Web UI | Patient information displayed correctly |
 | 5 | Access patient reports | Reports available correctly |
-| 6 | Login as patient using `<Contact><Initials>` and `Lsi@<dd><dd>` | Login works successfully |
+| 6 | Login as patient using `<Contact><Initials>` and `Hmi@<dd><dd>` | Login works successfully |
 | 7 | Edit a non-patient staff/doctor account | Staff username and password remain unaffected |
 
 **Checkpoint:** Obtain confirmation from the SMG team before closing the deployment.
@@ -349,6 +349,6 @@ HAVING COUNT(*) > 1;
 2. The trigger extracts numeric characters (`0`–`9`) from up to 50 positions of `Phone` without stripping country codes.
 3. Name initials take lowercase `LEFT(word1, 1) + LEFT(word2, 1)` when `FullName` has 2+ words, or `LEFT(word1, 2)` when `FullName` has 1 word.
 4. If `Phone` has no digits or `FullName` has no letters, `UserName` is left unchanged.
-5. Initial `Password` (`Lsi@<dd><dd>`) is encrypted via `dbo.fun_Password_EncriptionDecryption` and set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`. The trigger never modifies `Password`.
+5. Initial `Password` (`Hmi@<dd><dd>`) is encrypted via `dbo.fun_Password_EncriptionDecryption` and set on new patient `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`. The trigger never modifies `Password`.
 6. Check for duplicate `NRIC + DOB` records before deployment because the stored procedures retain `SELECT TOP 1`.
 7. Do not run an unapproved bulk backfill on existing rows during the deployment window unless separately requested.

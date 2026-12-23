@@ -1,3 +1,4 @@
 # Contains hardcoded DB credentials - do not commit
 # SMG_DB.js
 .DS_Store
+.archify

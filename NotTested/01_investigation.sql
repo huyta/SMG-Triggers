@@ -336,7 +336,7 @@ SELECT  N.UserId, N.UserName, N.FullName, N.Phone, N.DateOfBirth, N.Digits,
                     END,
         PredictedPlainPassword = CASE
                                    WHEN N.DateOfBirth IS NULL THEN NULL
-                                   ELSE 'Lsi@'
+                                   ELSE 'Hmi@'
                                         + RIGHT('0' + CONVERT(varchar(2), DAY(N.DateOfBirth)), 2)
                                         + RIGHT('0' + CONVERT(varchar(2), DAY(N.DateOfBirth)), 2)
                                  END

@@ -64,7 +64,7 @@ GO
 --      Example 5 (Non-patient):      UserRoleId = 1          -> UserName & Password untouched
 --      Example 6 (Phone/Name/DOB updates): UserName updates on Phone/FullName; Password ALWAYS preserved
 --    Stored Procedure behavior (SP_Import_Data_From_ORM):
---      Sets initial encrypted Password = Lsi@<dd><dd> on INSERT (e.g. 1980-02-01 -> Lsi@0101),
+--      Sets initial encrypted Password = Hmi@<dd><dd> on INSERT (e.g. 1980-02-01 -> Hmi@0101),
 --      while the trigger sets UserName = 98882233im.
 BEGIN TRY
     BEGIN TRANSACTION;
@@ -233,7 +233,7 @@ BEGIN TRY
     INNER JOIN @TestUsers AS t ON t.UserId = u.UserId
     WHERE t.Tag = '__TEST_MULTI_WORD__';
 
-    -- End-to-end ORM SP test: SP sets Lsi@0101 password on INSERT + trigger sets UserName = 98882233im
+    -- End-to-end ORM SP test: SP sets Hmi@0101 password on INSERT + trigger sets UserName = 98882233im
     EXEC dbo.SP_Import_Data_From_ORM
         @PatientName     = 'ICE MILK TEA',
         @NRIC            = 'S9999999Z',
@@ -256,8 +256,8 @@ BEGIN TRY
             ELSE 'FAIL'
         END AS UserNameCheck,
         CASE
-            WHEN u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('Lsi@0101') COLLATE Latin1_General_BIN2
-                THEN 'PASS (Lsi@0101 from SP)'
+            WHEN u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('Hmi@0101') COLLATE Latin1_General_BIN2
+                THEN 'PASS (Hmi@0101 from SP)'
             ELSE 'FAIL'
         END AS PasswordCheck
     FROM dbo.tblUsers AS u
@@ -265,7 +265,7 @@ BEGIN TRY
       AND u.UserRoleId = 2;
 
     -- Password reset SP test (dbo.sp_ResetUserPassword):
-    --   Patient (UserRoleId = 2, DOB 1980-02-25) -> resets to Lsi@2525, UserName stays 97776655gt
+    --   Patient (UserRoleId = 2, DOB 1980-02-25) -> resets to Hmi@2525, UserName stays 97776655gt
     --   Staff   (UserRoleId = 1, DOB 1985-05-20) -> resets to 19850520, UserName stays __TEST_STAFF_USER__
     DECLARE @ResetPatientId INT = (SELECT UserId FROM @TestUsers WHERE Tag = '__TEST_MULTI_WORD__');
     DECLARE @ResetStaffId   INT = (SELECT UserId FROM @TestUsers WHERE Tag = '__TEST_STAFF_USER__');
@@ -291,8 +291,8 @@ BEGIN TRY
         END AS UserNameCheck,
         CASE
             WHEN t.Tag = '__TEST_MULTI_WORD__'
-                 AND u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('Lsi@2525') COLLATE Latin1_General_BIN2
-                THEN 'PASS (Patient -> Lsi@2525)'
+                 AND u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('Hmi@2525') COLLATE Latin1_General_BIN2
+                THEN 'PASS (Patient -> Hmi@2525)'
             WHEN t.Tag = '__TEST_STAFF_USER__'
                  AND u.Password COLLATE Latin1_General_BIN2 = dbo.fun_Password_EncriptionDecryption('19850520') COLLATE Latin1_General_BIN2
                 THEN 'PASS (Staff -> 19850520)'
@@ -303,14 +303,14 @@ BEGIN TRY
     WHERE t.Tag IN ('__TEST_MULTI_WORD__', '__TEST_STAFF_USER__');
 
     -- First-login change password + change phone (dbo.sp_ChangeUserPasswordWithOtherDetails):
-    --   Patient logs in as 97776655gt / Lsi@2525, sets a new password AND a new phone 91234567.
+    --   Patient logs in as 97776655gt / Hmi@2525, sets a new password AND a new phone 91234567.
     --   Trigger renames UserName to 91234567gt; the SP must still return 1 row with the NEW UserName.
     --   (Before the fix the SP's result set was empty because it filtered on the old UserName.)
     EXEC dbo.sp_ChangeUserPasswordWithOtherDetails
         @UserName         = '97776655gt',
         @Email            = N'test.patient@example.com',
         @Phone            = N'91234567',
-        @Password         = 'Lsi@2525',
+        @Password         = 'Hmi@2525',
         @NewPassword      = 'NewPw@2026',
         @PhoneCountryCode = '+65',
         @PhoneCountryFlag = 'sg';

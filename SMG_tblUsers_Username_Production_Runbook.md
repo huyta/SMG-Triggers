@@ -4,7 +4,7 @@
 **Target database:** `SMG`  
 **Target table:** `dbo.tblUsers` (`UserRoleId = 2` Patient Accounts)  
 **Related stored procedures & callers:** `dbo.SP_Import_Data_From_ORM`, `dbo.SP_Import_Data_From_Mirth`, `dbo.sp_ResetUserPassword`, Mirth Connect `SMG_DB.js`  
-**Purpose:** Deploy automatic Patient Account (`UserRoleId = 2`) credential generation — `UserName` (`<Contact><First 2 lowercase initials of Name>`, or first 2 chars for 1-word names) and `Password` (`Lsi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`) — and update ORM & ORU (Mirth) import procedures to locate patients by `NRIC + DateOfBirth`.
+**Purpose:** Deploy automatic Patient Account (`UserRoleId = 2`) credential generation — `UserName` (`<Contact><First 2 lowercase initials of Name>`, or first 2 chars for 1-word names) and `Password` (`Hmi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`) — and update ORM & ORU (Mirth) import procedures to locate patients by `NRIC + DateOfBirth`.
 
 ---
 
@@ -18,37 +18,37 @@ Four database objects and one Mirth Connect script are in scope:
      - **2 or more words:** 1st letter of word 1 + 1st letter of word 2 (lowercase).
      - **1 word only:** first 2 characters of the word (lowercase).
    - If `Phone` has no ASCII digits or `FullName` has no ASCII letters, leaves `UserName` unchanged.
-   - Does **not** modify `Password` (initial `Lsi@<dd><dd>` passwords are set on `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`, so existing/custom patient passwords are never overwritten by the trigger).
+   - Does **not** modify `Password` (initial `Hmi@<dd><dd>` passwords are set on `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`, so existing/custom patient passwords are never overwritten by the trigger).
    - Supports multi-row inserts and updates, uses binary case-sensitive checks (`COLLATE Latin1_General_BIN2`), and has two independent recursion guards (`TRIGGER_NESTLEVEL(@@PROCID) > 1` and `UPDATE(Phone) OR UPDATE(FullName) OR UPDATE(UserRoleId)` column gating).
 
 2. **Altered stored procedure** `dbo.SP_Import_Data_From_ORM` (`00.1.ALTER_SP_Import_Data_From_ORM.sql`)
    - Locates and updates existing users by `NRIC = @NRIC` plus a calendar-date `DateOfBirth` range instead of `UserName = @UserName`.
-   - Generates default `@Password = 'Lsi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption(@Password)`.
+   - Generates default `@Password = 'Hmi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption(@Password)`.
    - Preserves existing `Phone` on `UPDATE` if incoming `@Phone` is NULL, empty, or whitespace.
 
 3. **Altered stored procedure & Mirth caller** `dbo.SP_Import_Data_From_Mirth` (`00.3.ALTER_SP_Import_Data_From_Mirth.sql`) + `SMG_DB.js`
    - Adds `@Phone AS VARCHAR(20) = ''` (11th parameter) passed from Mirth Connect `SMG_DB.js`.
    - Locates existing users by `NRIC + DateOfBirth` calendar-date range.
-   - Generates default `@Password = 'Lsi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption(@Password)` on `INSERT`.
+   - Generates default `@Password = 'Hmi@' + @DobDay + @DobDay` encrypted via `dbo.fun_Password_EncriptionDecryption(@Password)` on `INSERT`.
    - Updates existing user `Phone` (preserving existing when incoming `@Phone` is blank), `DateOfBirth`, `FullName`, `Gender`, `UpdatedBy = 222`, and `UpdatedDateTime = GETDATE()`, invoking the trigger to ensure `UserName` matches `<Contact><Initials>`.
 
 4. **Altered stored procedure** `dbo.sp_ResetUserPassword` (`00.4.ALTER_sp_ResetUserPassword.sql`)
-   - Resets Patient Accounts (`UserRoleId = 2`) to `dbo.fun_Password_EncriptionDecryption('Lsi@' + dd + dd)` while keeping `CONVERT(VARCHAR(8), DateOfBirth, 112)` and original rowcount behavior for non-patient accounts (`UserRoleId <> 2`).
+   - Resets Patient Accounts (`UserRoleId = 2`) to `dbo.fun_Password_EncriptionDecryption('Hmi@' + dd + dd)` while keeping `CONVERT(VARCHAR(8), DateOfBirth, 112)` and original rowcount behavior for non-patient accounts (`UserRoleId <> 2`).
 
 ### Credential format & examples (`UserRoleId = 2`)
 
 ```text
 Username = SanitizedPhoneDigits + LowercaseNameInitials
-Password = Lsi@ + dd + dd   (encrypted with dbo.fun_Password_EncriptionDecryption)
+Password = Hmi@ + dd + dd   (encrypted with dbo.fun_Password_EncriptionDecryption)
 ```
 
 | `FullName` | Stored `Phone` | `DateOfBirth` (`dd-MM-yyyy`) | Generated `UserName` | Plaintext `Password` |
 |---|---|---|---|---|
-| `Ice Milk Tea` | `98882233` | `01-02-1980` | `98882233im` | `Lsi@0101` |
-| `Ice Milk Tea` | `+65 9888-2233` | `01-02-1980` | `6598882233im` | `Lsi@0101` |
-| `Madonna` (1 word) | `98882233` | `15-08-1990` | `98882233ma` | `Lsi@1515` |
-| `Tan, Ah Kow` | `(012) 345-6789` | `09-12-1985` | `0123456789ta` | `Lsi@0909` |
-| `Ice Milk Tea` | `NULL` or no digits | `01-02-1980` | Keep fallback/existing `UserName` | `Lsi@0101` (on insert) |
+| `Ice Milk Tea` | `98882233` | `01-02-1980` | `98882233im` | `Hmi@0101` |
+| `Ice Milk Tea` | `+65 9888-2233` | `01-02-1980` | `6598882233im` | `Hmi@0101` |
+| `Madonna` (1 word) | `98882233` | `15-08-1990` | `98882233ma` | `Hmi@1515` |
+| `Tan, Ah Kow` | `(012) 345-6789` | `09-12-1985` | `0123456789ta` | `Hmi@0909` |
+| `Ice Milk Tea` | `NULL` or no digits | `01-02-1980` | Keep fallback/existing `UserName` | `Hmi@0101` (on insert) |
 | Any non-patient (`UserRoleId <> 2`) | Any | Any | Untouched | Untouched |
 
 ---
@@ -315,9 +315,9 @@ Run the rolled-back smoke test in Section 3 of `00.TEST.sql` (staging first, the
 4. **Patient `Phone` / `FullName` / `DateOfBirth` update:**
    - `UserName` regenerates (`97776655gt`), while `Password` remains completely untouched by the trigger.
 5. **End-to-end ORM SP insert (`Ice Milk Tea`, `98882233`, `1980-02-01`):**
-   - `UserName = '98882233im'` (trigger) and `Password = dbo.fun_Password_EncriptionDecryption('Lsi@0101')` (stored procedure).
+   - `UserName = '98882233im'` (trigger) and `Password = dbo.fun_Password_EncriptionDecryption('Hmi@0101')` (stored procedure).
 6. **Password reset SP (`dbo.sp_ResetUserPassword`):**
-   - Patient (`UserRoleId = 2`, DOB `1980-02-25`) resets to `Lsi@2525`; Staff (`UserRoleId = 1`, DOB `1985-05-20`) resets to `19850520`; `UserName` remains untouched for both.
+   - Patient (`UserRoleId = 2`, DOB `1980-02-25`) resets to `Hmi@2525`; Staff (`UserRoleId = 1`, DOB `1985-05-20`) resets to `19850520`; `UserName` remains untouched for both.
 
 ---
 

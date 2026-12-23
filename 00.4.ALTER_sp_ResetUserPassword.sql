@@ -14,7 +14,7 @@ ALTER PROCEDURE [dbo].[sp_ResetUserPassword]
 * TRY: sp_ResetUserPassword 1
 * CHANGES
 * DATE        MODIFIED BY   COMMENTS
-* 12/12/2026  Engineering   Patient Accounts (UserRoleId = 2) reset to Lsi@<dd><dd>;
+* 12/12/2026  Engineering   Patient Accounts (UserRoleId = 2) reset to Hmi@<dd><dd>;
 *                           non-patient accounts keep existing yyyyMMdd reset format.
 ************************************************************/
 (
@@ -27,7 +27,7 @@ BEGIN
     SET u.[Password] = CASE
         WHEN u.[UserRoleId] = 2
             THEN dbo.fun_Password_EncriptionDecryption(
-                     'Lsi@' + d.DobDay + d.DobDay
+                     'Hmi@' + d.DobDay + d.DobDay
                  )
         ELSE dbo.fun_Password_EncriptionDecryption(
                  CONVERT(VARCHAR(8), u.[DateOfBirth], 112)

@@ -46,17 +46,17 @@ The business requested a new credential standard **strictly for Patient Accounts
    - **1 word only:** Take the **first 2 characters** of the name (lowercase).
    - If `Phone` has no digits or `FullName` has no letters, keep the existing/fallback username.
 3. **Password Rule:**
-   - Format: `Lsi@<Day of DOB in dd format><Day of DOB in dd format>` (stored encrypted via `dbo.fun_Password_EncriptionDecryption`).
+   - Format: `Hmi@<Day of DOB in dd format><Day of DOB in dd format>` (stored encrypted via `dbo.fun_Password_EncriptionDecryption`).
 
 ### Concrete Examples
 
 | Patient Name (`FullName`) | Contact (`Phone`) | DOB (`dd-MM-yyyy`) | Generated `UserName` | Plaintext `Password` (before encryption) |
 |---|---|---|---|---|
-| `Ice Milk Tea` (3 words) | `98882233` | `01-02-1980` | **`98882233im`** | **`Lsi@0101`** |
-| `Ice Milk Tea` (formatted phone) | `+65 9888-2233` | `01-02-1980` | **`6598882233im`** | **`Lsi@0101`** |
-| `Madonna` (1 word) | `98882233` | `15-08-1990` | **`98882233ma`** | **`Lsi@1515`** |
-| `Tan, Ah Kow` (comma / HL7 delimiters) | `81234567` | `09-11-1975` | **`81234567ta`** | **`Lsi@0909`** |
-| `Ice Milk Tea` (missing/non-digit phone) | `NULL` / `ABC-XYZ` | `01-02-1980` | Fallback / existing preserved | **`Lsi@0101`** (on insert) |
+| `Ice Milk Tea` (3 words) | `98882233` | `01-02-1980` | **`98882233im`** | **`Hmi@0101`** |
+| `Ice Milk Tea` (formatted phone) | `+65 9888-2233` | `01-02-1980` | **`6598882233im`** | **`Hmi@0101`** |
+| `Madonna` (1 word) | `98882233` | `15-08-1990` | **`98882233ma`** | **`Hmi@1515`** |
+| `Tan, Ah Kow` (comma / HL7 delimiters) | `81234567` | `09-11-1975` | **`81234567ta`** | **`Hmi@0909`** |
+| `Ice Milk Tea` (missing/non-digit phone) | `NULL` / `ABC-XYZ` | `01-02-1980` | Fallback / existing preserved | **`Hmi@0101`** (on insert) |
 | Staff / Doctor / Admin (`UserRoleId <> 2`) | Any | Any | **Untouched** | **Untouched** (resets stay `yyyyMMdd`) |
 
 ---
@@ -72,9 +72,9 @@ flowchart TD
     UI_RESET["Web Portal: Reset Password"] -->|"Calls"| SP_RESET["00.4: dbo.sp_ResetUserPassword"]
     UI_EDIT["Web Portal: Edit Patient Phone / Name"] -->|"UPDATE"| TBL["dbo.tblUsers"]
 
-    SP_ORM -->|"Lookup by NRIC + DOB (UserRoleId=2)<br/>INSERT sets Password = enc(Lsi@dddd)"| TBL
-    SP_MIRTH -->|"Lookup by NRIC + DOB (UserRoleId=2)<br/>INSERT sets Password = enc(Lsi@dddd)"| TBL
-    SP_RESET -->|"UserRoleId=2 -> enc(Lsi@dddd)<br/>UserRoleId<>2 -> enc(yyyyMMdd)"| TBL
+    SP_ORM -->|"Lookup by NRIC + DOB (UserRoleId=2)<br/>INSERT sets Password = enc(Hmi@dddd)"| TBL
+    SP_MIRTH -->|"Lookup by NRIC + DOB (UserRoleId=2)<br/>INSERT sets Password = enc(Hmi@dddd)"| TBL
+    SP_RESET -->|"UserRoleId=2 -> enc(Hmi@dddd)<br/>UserRoleId<>2 -> enc(yyyyMMdd)"| TBL
 
     TBL -->|"AFTER INSERT, UPDATE"| TRG["00.2: dbo.trg_tblUsers_AutoGenerateUserName"]
     TRG -->|"UserRoleId=2 ONLY:<br/>Updates UserName = PhoneDigits + Initials<br/>(NEVER touches Password)"| TBL
@@ -90,7 +90,7 @@ A key design question newcomers often ask is: *"Why doesn't the trigger generate
 - **`Password` belongs in the stored procedures (`SP_Import_Data_From_ORM`, `SP_Import_Data_From_Mirth`, `sp_ResetUserPassword`) — NOT in the trigger:**
   - Patients can change their password in the Web Portal after their account is created.
   - If a trigger recalculated `Password` on `UPDATE`, routine HL7 imports or profile edits could accidentally overwrite a patient's custom password!
-  - Therefore, `Lsi@<dd><dd>` is set **only** when creating a brand-new patient (`INSERT` in ORM/ORU SPs) or when explicitly resetting a patient's password (`sp_ResetUserPassword`). The trigger **never** reads or modifies `Password`.
+  - Therefore, `Hmi@<dd><dd>` is set **only** when creating a brand-new patient (`INSERT` in ORM/ORU SPs) or when explicitly resetting a patient's password (`sp_ResetUserPassword`). The trigger **never** reads or modifies `Password`.
 
 ---
 
@@ -147,7 +147,7 @@ When any `INSERT` or `UPDATE` occurs on `dbo.tblUsers`, `dbo.trg_tblUsers_AutoGe
    - Using binary collation (`Latin1_General_BIN2`) ensures `'98882233IM'` is corrected to lowercase `'98882233im'` even on a case-insensitive SQL Server database, while rows that already match incur zero writes.
 
 #### 4. Password Reset Procedure (`00.4.ALTER_sp_ResetUserPassword.sql`)
-- Uses `CASE WHEN u.[UserRoleId] = 2` to reset patients to encrypted `Lsi@<dd><dd>`, while keeping `CONVERT(VARCHAR(8), u.[DateOfBirth], 112)` (`yyyyMMdd`) for staff/doctors/admins (`UserRoleId <> 2`).
+- Uses `CASE WHEN u.[UserRoleId] = 2` to reset patients to encrypted `Hmi@<dd><dd>`, while keeping `CONVERT(VARCHAR(8), u.[DateOfBirth], 112)` (`yyyyMMdd`) for staff/doctors/admins (`UserRoleId <> 2`).
 - Intentionally omits `SET NOCOUNT ON` so C# / ADO.NET callers checking `cmd.ExecuteNonQuery() > 0` still receive `1` row affected.
 
 ---
@@ -159,7 +159,7 @@ If you maintain these scripts in the future, watch out for these SQL Server pitf
 1. **No XML `.value()` methods in triggers (`Msg 1934`):**
    - Using `(SELECT ... FOR XML PATH(''), TYPE).value('.', 'VARCHAR(50)')` requires strict session `SET` options (`QUOTED_IDENTIFIER ON`, `ARITHABORT`, etc.). Legacy clients or `sqlcmd` without `-I` can fail at runtime with `Msg 1934`. Plain `CONVERT(VARCHAR(50), (SELECT ... FOR XML PATH('')))` avoids XML methods completely and is safe here because `[0-9]` and `[a-z_]` contain no XML-escaped characters (`<`, `>`, `&`).
 2. **No `CONVERT(VARCHAR(10), @DateOfBirth, 101)` (`Msg 242` / day-month swap):**
-   - Style `101` formats dates as US `MM/dd/yyyy` strings. On British/Singapore (`dmy`) SQL Server logins, implicit conversion back to `DATETIME` crashes on days `13..31` or **silently swaps month and day** (turning `01-02-1980` into `02-01-1980` and generating `Lsi@0202` instead of `Lsi@0101`!). Always use `CONVERT(DATE, @DateOfBirth)`.
+   - Style `101` formats dates as US `MM/dd/yyyy` strings. On British/Singapore (`dmy`) SQL Server logins, implicit conversion back to `DATETIME` crashes on days `13..31` or **silently swaps month and day** (turning `01-02-1980` into `02-01-1980` and generating `Hmi@0202` instead of `Hmi@0101`!). Always use `CONVERT(DATE, @DateOfBirth)`.
 3. **Dynamic SQL for `SELECT ... INTO` in `00.TEST.sql` (`Msg 2714`):**
    - SQL Server validates `SELECT * INTO dbo.tblUsers_Backup_...` at **batch compile time** before running `IF OBJECT_ID(...) IS NOT NULL`. Wrapping `SELECT * INTO` inside `sp_executesql` allows `00.TEST.sql` to be re-run safely when the backup table already exists.
 
