@@ -36,7 +36,7 @@ BEGIN
     -- Patient Account-Related only (UserRoleId = 2):
     --   Username: <Sanitized Phone Digits><First 2 initials of FullName in lowercase>
     --             (If FullName has only 1 word, take the first 2 characters in lowercase)
-    --   Password is NOT modified by this trigger (initial Lsi@<dd><dd> password is set on INSERT by ORM/ORU SPs).
+    --   Password is NOT modified by this trigger (initial Hmi@<dd><dd> password is set on INSERT by ORM/ORU SPs).
     UPDATE u
     SET u.UserName = g.GeneratedUserName
     FROM dbo.tblUsers AS u

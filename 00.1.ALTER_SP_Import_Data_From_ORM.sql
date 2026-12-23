@@ -31,9 +31,9 @@ BEGIN
         RIGHT(@NRIC, 4)
         + REPLACE(CONVERT(CHAR(10), @DateOfBirth, 103), '/', '')
 
-    -- Patient Password format: Lsi@<dd><dd> (e.g. DOB 01-02-1980 -> Lsi@0101)
+    -- Patient Password format: Hmi@<dd><dd> (e.g. DOB 01-02-1980 -> Hmi@0101)
     SELECT @DobDay = RIGHT('0' + CONVERT(VARCHAR(2), DAY(@DateOfBirth)), 2)
-    SELECT @Password = 'Lsi@' + @DobDay + @DobDay
+    SELECT @Password = 'Hmi@' + @DobDay + @DobDay
 
     -- CHANGE 1: Find existing patient user by NRIC + DateOfBirth (UserRoleId = 2 only)
     SELECT TOP 1 @UserId = UserId

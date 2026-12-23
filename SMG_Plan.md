@@ -1,13 +1,13 @@
 # SMG – Patient Credential Generation, ORM & ORU Integration Deployment Plan
 
-**Objective:** Deploy automatic patient account (`UserRoleId = 2`) credential generation — **Username** (`<Contact Number><First 2 lowercase initials of Name as per NRIC>`, or first 2 characters for single-word names) and **Password** (`Lsi@<dd><dd>` from Day of DOB) — and update both ORM and ORU (Mirth Connect) import procedures to identify patients using `NRIC + DateOfBirth`.
+**Objective:** Deploy automatic patient account (`UserRoleId = 2`) credential generation — **Username** (`<Contact Number><First 2 lowercase initials of Name as per NRIC>`, or first 2 characters for single-word names) and **Password** (`Hmi@<dd><dd>` from Day of DOB) — and update both ORM and ORU (Mirth Connect) import procedures to identify patients using `NRIC + DateOfBirth`.
 
 **Example Credentials:**
 - **Name:** `Ice Milk Tea` (single-word example: `Madonna` → `ma`)
 - **Contact:** `98882233`
 - **DOB:** `01-02-1980` (`dd-MM-yyyy`, Day = `01`)
 - **Generated Username:** `98882233im`
-- **Generated Password:** `Lsi@0101` (stored encrypted via `dbo.fun_Password_EncriptionDecryption`)
+- **Generated Password:** `Hmi@0101` (stored encrypted via `dbo.fun_Password_EncriptionDecryption`)
 
 **Estimated Total Duration: 2 Hours**
 
@@ -34,7 +34,7 @@
 
 - Change patient lookup from `UserName` to `NRIC + DateOfBirth`.
 - Update the corresponding lookup after `INSERT`.
-- Update default patient password generation on `INSERT` to `Lsi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
+- Update default patient password generation on `INSERT` to `Hmi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
 - Update existing patient records using `NRIC + DateOfBirth`, preserving existing `Phone` when incoming `@Phone` is NULL, empty, or whitespace.
 - Preserve existing business logic and other procedure behavior.
 
@@ -43,7 +43,7 @@
 - Add the `@Phone` parameter to receive the patient's phone number from Mirth Connect.
 - Change patient lookup from `UserName` to `NRIC + DateOfBirth`.
 - Update the corresponding lookup after `INSERT` using `NRIC + DateOfBirth`.
-- Update default patient password generation on `INSERT` to `Lsi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
+- Update default patient password generation on `INSERT` to `Hmi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
 - Update existing patient information:
   - `Phone`: Update only when incoming `Phone` is not NULL, empty, or whitespace. Otherwise, preserve the existing phone number.
   - `DateOfBirth`: Update using the incoming value.
@@ -60,13 +60,13 @@
 - Automatically generate `UserName` when a patient user is inserted, or when `Phone`, `FullName`, or `UserRoleId` is updated:
   - Username format: sanitized `Phone` digits + first 2 lowercase initials of `FullName` (or first 2 lowercase characters if `FullName` is a single word).
   - Leave `UserName` unchanged if `Phone` contains no digits or `FullName` contains no letters.
-- Do **not** modify `Password` inside the trigger (initial encrypted `Lsi@<dd><dd>` passwords are set on `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`).
+- Do **not** modify `Password` inside the trigger (initial encrypted `Hmi@<dd><dd>` passwords are set on `INSERT` by `SP_Import_Data_From_ORM` and `SP_Import_Data_From_Mirth`).
 - Support multi-row `INSERT` and `UPDATE`.
 - Prevent unnecessary updates (using binary case-sensitive comparison) and prevent infinite trigger recursion.
 
 ### 4. Update Password Reset Stored Procedure – `dbo.sp_ResetUserPassword`
 
-- Reset Patient Accounts (`UserRoleId = 2`) to `Lsi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
+- Reset Patient Accounts (`UserRoleId = 2`) to `Hmi@<dd><dd>` encrypted via `dbo.fun_Password_EncriptionDecryption`.
 - Preserve existing `yyyyMMdd` (`CONVERT(VARCHAR(8), DateOfBirth, 112)`) password reset behavior and rowcount return semantics for non-patient accounts (`UserRoleId <> 2`).
 
 ### 5. Deployment Verification
@@ -88,13 +88,13 @@
 
 - Send a new patient record from ORM (e.g., multi-word name and single-word name).
 - Verify that the patient is created successfully (`UserRoleId = 2`).
-- Verify that the generated username follows `<Contact><2-char lowercase initials>` (or first 2 chars for 1-word name) and login succeeds with password `Lsi@<dd><dd>`.
+- Verify that the generated username follows `<Contact><2-char lowercase initials>` (or first 2 chars for 1-word name) and login succeeds with password `Hmi@<dd><dd>`.
 
 ### 2. ORU / Mirth Integration
 
 - Send a new patient record through Mirth Connect.
 - Verify that the patient is created successfully and phone number is stored.
-- Verify that the generated username follows `<Contact><Initials>` and password follows `Lsi@<dd><dd>`.
+- Verify that the generated username follows `<Contact><Initials>` and password follows `Hmi@<dd><dd>`.
 - Send an existing patient record using the same `NRIC + DateOfBirth`.
 - Verify that the existing patient is updated instead of creating a duplicate.
 - Verify that `Phone`, `FullName`, `Gender`, and `DateOfBirth` are updated correctly.
@@ -112,7 +112,7 @@
 
 - Search for the patient in the Web UI.
 - Verify patient details, including `FullName`, `NRIC`, `DateOfBirth`, `Gender`, and `Phone`.
-- Verify patient portal login using generated `UserName` (`<Contact><Initials>`) and `Password` (`Lsi@<dd><dd>`).
+- Verify patient portal login using generated `UserName` (`<Contact><Initials>`) and `Password` (`Hmi@<dd><dd>`).
 - Update the patient's phone number or name through the Web UI and verify that `UserName` is regenerated automatically.
 - Verify that editing a staff/doctor/admin account (`UserRoleId <> 2`) does **not** alter their username or password.
 
@@ -145,8 +145,8 @@
 
 ## Success Criteria
 
-- ORM patient imports work correctly with `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
-- ORU/Mirth patient imports work correctly with `<Contact><Initials>` username and `Lsi@<dd><dd>` password.
+- ORM patient imports work correctly with `<Contact><Initials>` username and `Hmi@<dd><dd>` password.
+- ORU/Mirth patient imports work correctly with `<Contact><Initials>` username and `Hmi@<dd><dd>` password.
 - Non-patient accounts (`UserRoleId <> 2`) are unaffected.
 - Existing patients are identified using `NRIC + DateOfBirth`.
 - Existing patient `Phone`, `FullName`, `Gender`, and `DateOfBirth` are updated correctly through ORU.
