@@ -30,7 +30,7 @@
 <span id="demo1" class="collapse">
 With stricter enforcement by the Personal Data Protection Commission (PDPC) beginning on 1 January 2027, private organizations in Singapore must stop using full or partial NRIC numbers for authentication by 31 December 2026.
 
-<img src="~/Content/images/NEW_V2_FAQ_LoginGuide.png" class="imgFAQ" />
+<a href="~/Content/images/NEW_V2_FAQ_LoginGuide.png" id="faqLoginGuideLink" class="faq-img-zoom" title="Click to view enlarged image"><img src="~/Content/images/NEW_V2_FAQ_LoginGuide.png" class="imgFAQ" alt="Login Credentials Guide" /><span class="faq-img-zoom-badge">Click to view enlarged image</span></a>
 
 <b>The password generated based on your contact number and day of birth is not permanent. You will be prompted to change your password on your first login.</b>
 </span>
@@ -162,4 +162,142 @@ Simply follow these instructions and share the link with family, friends or medi
         overflow-wrap: break-word;
         white-space: pre-wrap;
     }
+
+    .faq-img-zoom {
+        position: relative;
+        display: inline-block;
+        max-width: 100%;
+        cursor: zoom-in;
+        text-decoration: none;
+    }
+
+    .faq-img-zoom img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        transition: opacity 0.2s ease;
+    }
+
+    .faq-img-zoom:hover img,
+    .faq-img-zoom:focus img {
+        opacity: 0.88;
+    }
+
+    .faq-img-zoom-badge {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(0, 0, 0, 0.75);
+        color: #ffffff;
+        padding: 8px 16px;
+        border-radius: 4px;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 14px;
+        font-weight: 600;
+        white-space: nowrap;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+    }
+
+    .faq-img-zoom:hover .faq-img-zoom-badge,
+    .faq-img-zoom:focus .faq-img-zoom-badge {
+        opacity: 1;
+    }
+
+    .faq-lightbox {
+        display: none;
+        position: fixed;
+        z-index: 9999;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.78);
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+    }
+
+    .faq-lightbox.is-open {
+        display: flex;
+    }
+
+    .faq-lightbox-content {
+        position: relative;
+        max-width: 94vw;
+        max-height: 92vh;
+        background: #ffffff;
+        padding: 12px;
+        border-radius: 6px;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    .faq-lightbox-content img {
+        display: block;
+        max-width: 90vw;
+        max-height: 85vh;
+        width: auto;
+        height: auto;
+    }
+
+    .faq-lightbox-close {
+        position: absolute;
+        top: -14px;
+        right: -14px;
+        width: 32px;
+        height: 32px;
+        border: none;
+        border-radius: 50%;
+        background: #222222;
+        color: #ffffff;
+        font-size: 20px;
+        line-height: 32px;
+        text-align: center;
+        cursor: pointer;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    .faq-lightbox-close:hover {
+        background: #000000;
+    }
 </style>
+
+<div id="faqImageLightbox" class="faq-lightbox" role="dialog" aria-modal="true" aria-label="Enlarged Login Credentials Guide">
+    <div class="faq-lightbox-content">
+        <button type="button" id="faqLightboxClose" class="faq-lightbox-close" aria-label="Close">&times;</button>
+        <img id="faqLightboxImg" src="~/Content/images/NEW_V2_FAQ_LoginGuide.png" alt="Enlarged Login Credentials Guide" />
+    </div>
+</div>
+
+<script>
+    (function () {
+        var trigger = document.getElementById('faqLoginGuideLink');
+        var lightbox = document.getElementById('faqImageLightbox');
+        var closeBtn = document.getElementById('faqLightboxClose');
+        var lightboxImg = document.getElementById('faqLightboxImg');
+
+        if (!trigger || !lightbox) return;
+
+        function openLightbox(e) {
+            e.preventDefault();
+            lightboxImg.src = trigger.getAttribute('href');
+            lightbox.classList.add('is-open');
+        }
+
+        function closeLightbox() {
+            lightbox.classList.remove('is-open');
+        }
+
+        trigger.addEventListener('click', openLightbox);
+        closeBtn.addEventListener('click', closeLightbox);
+        lightbox.addEventListener('click', function (e) {
+            if (e.target === lightbox) {
+                closeLightbox();
+            }
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && lightbox.classList.contains('is-open')) {
+                closeLightbox();
+            }
+        });
+    })();
+</script>
